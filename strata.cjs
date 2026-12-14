@@ -1,0 +1,82 @@
+'use strict'
+const { execFileSync } = require('node:child_process')
+
+function analyze(directory, limit = 200) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 2000)
+    throw Error('Commit count must be an integer between 1 and 2000')
+
+  // NUL cannot occur in Git paths. Empty fields separate commit records.
+  const log = execFileSync('git', [
+    '-C', directory, 'log', '--no-merges', '--no-renames', '--no-color',
+    '--no-ext-diff', '--no-show-signature', '-n', String(limit),
+    '--format=%x00%H', '--name-only', '-z', 'HEAD', '--'
+  ], {encoding:'utf8', maxBuffer:64 * 1024 * 1024, stdio:['ignore','pipe','pipe']})
+
+  const hits = new Map(), pairs = new Map()
+  let commits = 0, skipped = 0
+  for (const block of log.split('\0\0')) {
+    const parts = block.replace(/^\0/, '').split('\0')
+    if (!parts.shift()) continue
+    commits++
+    // Git inserts one LF between the header and the first path.
+    if (parts.length) parts[0] = parts[0].replace(/^\n/, '')
+    const paths = [...new Set(parts.filter(Boolean))].sort()
+    for (const file of paths) hits.set(file, (hits.get(file) || 0) + 1)
+    // Bulk imports and generated changes can swamp pair counts.
+    if (paths.length > 50) { skipped++; continue }
+    for (let i = 0; i < paths.length; i++) {
+      for (let j = i + 1; j < paths.length; j++) {
+        const key = JSON.stringify([paths[i], paths[j]])
+        pairs.set(key, (pairs.get(key) || 0) + 1)
+      }
+    }
+  }
+  const rank = map => [...map].sort(([a,x],[b,y]) => y-x || a.localeCompare(b))
+  return {
+    commits, skipped,
+    files:rank(hits).map(([path,count]) => ({path,count})),
+    pairs:rank(pairs).filter(([,count]) => count >= 2)
+      .map(([key,count]) => ({paths:JSON.parse(key),count}))
+  }
+}
+
+function escapeHtml(value) {
+  return value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+}
+
+function report(data) {
+  function row(label, count) {
+    const width = 100 * count / data.commits
+    return '<li><div><code>' + escapeHtml(label) + '</code><b>' + count +
+      '</b></div><i style="width:' + width + '%"></i></li>'
+  }
+  const files = data.files.slice(0,20).map(f => row(f.path,f.count)).join('')
+  const pairs = data.pairs.slice(0,15).map(p => row(p.paths.join('  ↔  '),p.count)).join('')
+  return '<!doctype html><html lang="en"><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1"><title>Git Strata</title>' +
+    '<style>body{background:#10151c;color:#faf6eb;max-width:960px;margin:6vh auto;padding:0 5%;font:16px system-ui}' +
+    'h1{font-size:clamp(44px,8vw,86px);margin:0;letter-spacing:-.06em}p{color:#becbd8;line-height:1.6}' +
+    'ul{padding:0;list-style:none}li{padding:12px 0;border-bottom:1px solid #283542}' +
+    'div{display:flex;justify-content:space-between;gap:20px}code{overflow-wrap:anywhere;white-space:pre-wrap}' +
+    'i{display:block;height:5px;background:#63ebbf;margin-top:10px}section i{background:#ffaf66}' +
+    'h2{margin-top:48px}</style><main><h1>Git Strata</h1><p>' +
+    data.commits + ' non-merge commits · ' + data.files.length + ' distinct paths</p>' +
+    '<h2>Most edited files</h2><p>Bar length shows the fraction of commits touching each file.</p><ul>' +
+    (files || '<li>No changed files.</li>') + '</ul><section><h2>Files edited together</h2><p>' +
+    data.skipped + ' bulk commits excluded from pair counts. Minimum two shared commits.</p><ul>' +
+    (pairs || '<li>No repeated pairs in this sample.</li>') + '</ul></section></main></html>'
+}
+
+module.exports = {analyze,report}
+if (require.main === module) {
+  try {
+    const args = process.argv.slice(2)
+    const json = args.includes('--json')
+    const [dir='.', count='200'] = args.filter(a => a !== '--json')
+    const data = analyze(dir,Number(count))
+    process.stdout.write(json ? JSON.stringify(data,null,2) : report(data))
+  } catch (error) {
+    console.error(error.message)
+    process.exitCode = 1
+  }
+}
