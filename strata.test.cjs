@@ -1,0 +1,49 @@
+const {test} = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const os = require('node:os')
+const {execFileSync} = require('node:child_process')
+const {analyze,report} = require('./strata.cjs')
+
+function repo(t) {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(),'strata-'))
+  t.after(() => fs.rmSync(cwd,{recursive:true,force:true}))
+  const git = (...args) => execFileSync('git',args,{cwd,stdio:'pipe'})
+  git('init','-q')
+  function commit(files) {
+    for (const name of files) fs.appendFileSync(path.join(cwd,name),'edit\n')
+    git('add','.')
+    git('-c','user.name=Fixture','-c','user.email=test@example.invalid',
+        'commit','--no-gpg-sign','--allow-empty','-qm','sample')
+  }
+  return {cwd,commit}
+}
+
+test('counts edits, repeated pairs and empty commits in real Git history',t => {
+  const {cwd,commit} = repo(t)
+  commit(['a file','b'])
+  commit([])
+  commit(['a file','b','c'])
+  commit(['c'])
+  const data = analyze(cwd)
+  assert.equal(data.commits,4)
+  assert.deepEqual(data.pairs,[{paths:['a file','b'],count:2}])
+  assert.equal(data.files.length,3)
+  assert.equal(analyze(cwd,1).files[0].path,'c')
+})
+test('bulk changes count toward files only',t => {
+  const {cwd,commit} = repo(t)
+  commit(Array.from({length:51},(_,i) => 'asset'+i))
+  const result = analyze(cwd)
+  assert.equal(result.skipped,1)
+  assert.equal(result.files.length,51)
+})
+test('escapes markup in file names',() => {
+  const html = report({files:[{path:'<script>&',count:1}],pairs:[],commits:1,skipped:0})
+  assert.ok(html.includes('&lt;script&gt;&amp;'))
+  assert.ok(!html.includes('<script>'))
+})
+test('rejects out-of-range history sizes',() => {
+  for (const count of [0,1.25,2001,NaN]) assert.throws(()=>analyze('.',count),/integer/)
+})
