@@ -47,3 +47,9 @@ test('escapes markup in file names',() => {
 test('rejects out-of-range history sizes',() => {
   for (const count of [0,1.25,2001,NaN]) assert.throws(()=>analyze('.',count),/integer/)
 })
+test('counts initial files even when Git hides root diffs',t => {
+  const {cwd,commit} = repo(t)
+  commit(['first'])
+  execFileSync('git',['config','--local','log.showRoot','false'],{cwd})
+  assert.deepEqual(analyze(cwd).files,[{path:'first',count:1}])
+})

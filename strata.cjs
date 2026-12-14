@@ -7,7 +7,7 @@ function analyze(directory, limit = 200) {
 
   // NUL cannot occur in Git paths. Empty fields separate commit records.
   const log = execFileSync('git', [
-    '-C', directory, 'log', '--no-merges', '--no-renames', '--no-color',
+    '-C', directory, 'log', '--root', '--no-merges', '--no-renames', '--no-color',
     '--no-ext-diff', '--no-show-signature', '-n', String(limit),
     '--format=%x00%H', '--name-only', '-z', 'HEAD', '--'
   ], {encoding:'utf8', maxBuffer:64 * 1024 * 1024, stdio:['ignore','pipe','pipe']})
