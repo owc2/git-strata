@@ -1,0 +1,25 @@
+# Git Strata
+
+Generate a self-contained HTML report of frequently edited files and file pairs that change together. Use it to find the tests that usually move with a module, or check whether unrelated components keep needing coordinated edits.
+
+## Run
+
+Requires Node.js 20+ and Git. No packages or server needed.
+
+```sh
+node strata.cjs /path/to/repository 300 > report.html
+node strata.cjs /path/to/repository 300 --json > report.json
+node --test strata.test.cjs
+```
+
+Open the HTML file in a browser. With no arguments, Strata reads up to 200 non-merge commits reachable from HEAD in the current directory. The optional limit ranges from 1 to 2,000. The repository must have at least one commit.
+
+## Reading the report
+
+A file edited in 12 of 40 commits gets a 30% bar. If a second file changed alongside it in seven commits, their pair count is seven. This measures editing frequency, not lines changed or defects.
+
+The HTML view lists the top 20 paths and 15 repeated pairs. JSON includes all paths and every pair seen together at least twice. Commits touching more than 50 files count toward file totals only. Renames count as deletion and addition. Git log output is capped at 64 MiB and paths are decoded as UTF-8.
+
+Processing stays local. Reports include file names, so check them before sharing. Tests build temporary Git histories, then clean them up.
+
+Built with OpenAI Codex.
