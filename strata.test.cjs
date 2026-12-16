@@ -53,3 +53,17 @@ test('counts initial files even when Git hides root diffs',t => {
   execFileSync('git',['config','--local','log.showRoot','false'],{cwd})
   assert.deepEqual(analyze(cwd).files,[{path:'first',count:1}])
 })
+test('keeps unusual paths intact in reports and pair counts',t => {
+  const {cwd,commit} = repo(t)
+  const names=['two words','café','a&b']
+  // Windows disallows control characters in file names.
+  if (process.platform!=='win32') names.push('\nleading','tab\there','line\nbreak')
+  commit(names)
+  commit(names)
+  const data = analyze(cwd)
+  assert.deepEqual(data.files.map(f=>f.path).sort(),names.slice().sort())
+  assert.ok(data.files.every(f=>f.count===2))
+  assert.equal(data.pairs.length,names.length*(names.length-1)/2)
+  assert.ok(data.pairs.every(p=>p.count===2 && p.paths.every(name=>names.includes(name))))
+  assert.ok(report(data).includes('<code>a&amp;b</code>'))
+})
