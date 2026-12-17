@@ -12,7 +12,7 @@ function analyze(directory, limit = 200) {
     '--format=%x00%H', '--name-only', '-z', 'HEAD', '--'
   ], {encoding:'utf8', maxBuffer:64 * 1024 * 1024, stdio:['ignore','pipe','pipe']})
 
-  const hits = new Map(), pairs = new Map()
+  const hits = new Map(), histories = new Map()
   let commits = 0, skipped = 0
   for (const block of log.split('\0\0')) {
     const parts = block.replace(/^\0/, '').split('\0')
@@ -20,22 +20,37 @@ function analyze(directory, limit = 200) {
     commits++
     // Git inserts one LF between the header and the first path.
     if (parts.length) parts[0] = parts[0].replace(/^\n/, '')
-    const paths = [...new Set(parts.filter(Boolean))].sort()
+    const paths = [...new Set(parts.filter(Boolean))]
     for (const file of paths) hits.set(file, (hits.get(file) || 0) + 1)
     // Bulk imports and generated changes can swamp pair counts.
     if (paths.length > 50) { skipped++; continue }
-    for (let i = 0; i < paths.length; i++) {
-      for (let j = i + 1; j < paths.length; j++) {
-        const key = JSON.stringify([paths[i], paths[j]])
-        pairs.set(key, (pairs.get(key) || 0) + 1)
+    // Share the same path list across all files touched by this commit.
+    for (const file of paths) {
+      if (!histories.has(file)) histories.set(file, [])
+      histories.get(file).push(paths)
+    }
+  }
+
+  // Count one file's neighbors at a time. Only repeated pairs need to
+  // survive until ranking, and each pair belongs to its smaller path.
+  const pairs = new Map()
+  for (const [file, history] of histories) {
+    if (history.length < 2) continue
+    const counts = new Map()
+    for (const paths of history) {
+      for (const other of paths) {
+        if (other > file) counts.set(other, (counts.get(other) || 0) + 1)
       }
+    }
+    for (const [other, count] of counts) {
+      if (count >= 2) pairs.set(JSON.stringify([file, other]), count)
     }
   }
   const rank = map => [...map].sort(([a,x],[b,y]) => y-x || a.localeCompare(b))
   return {
     commits, skipped,
     files:rank(hits).map(([path,count]) => ({path,count})),
-    pairs:rank(pairs).filter(([,count]) => count >= 2)
+    pairs:rank(pairs)
       .map(([key,count]) => ({paths:JSON.parse(key),count}))
   }
 }
