@@ -67,3 +67,18 @@ test('keeps unusual paths intact in reports and pair counts',t => {
   assert.ok(data.pairs.every(p=>p.count===2 && p.paths.every(name=>names.includes(name))))
   assert.ok(report(data).includes('<code>a&amp;b</code>'))
 })
+test('counts shared commits independently of path frequency and bulk edits',t => {
+  const {cwd,commit} = repo(t)
+  commit(['a','b','c',...Array.from({length:47},(_,i)=>'first'+i)])
+  commit(['b','c','once'])
+  commit(['a','b'])
+  commit(['c','b'])
+  commit(['a','b','c',...Array.from({length:48},(_,i)=>'bulk'+i)])
+  const data=analyze(cwd)
+  assert.equal(data.skipped,1)
+  assert.equal(data.files.find(f=>f.path==='b').count,5)
+  assert.deepEqual(data.pairs,[
+    {paths:['b','c'],count:3},
+    {paths:['a','b'],count:2}
+  ])
+})
