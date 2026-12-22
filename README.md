@@ -12,7 +12,7 @@ node strata.cjs /path/to/repository 300 --json > report.json
 node --test strata.test.cjs
 ```
 
-Open the HTML file in a browser. With no arguments, Strata reads up to 200 non-merge commits reachable from HEAD in the current directory. The optional limit ranges from 1 to 2,000. The repository must have at least one commit.
+Open the HTML file in a browser. With no arguments, Strata reads up to 200 non-merge commits reachable from HEAD in the current directory. A merge brings in the commits on both parent branches. The merge itself takes no slot in the limit, and edits made only during merge conflict resolution are omitted. The optional limit ranges from 1 to 2,000. The repository must have at least one commit.
 
 ## Reading the report
 
