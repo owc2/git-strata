@@ -17,7 +17,7 @@ function repo(t) {
     git('-c','user.name=Fixture','-c','user.email=test@example.invalid',
         'commit','--no-gpg-sign','--allow-empty','-qm','sample')
   }
-  return {cwd,commit}
+  return {cwd,commit,git}
 }
 
 test('counts edits, repeated pairs and empty commits in real Git history',t => {
@@ -81,4 +81,24 @@ test('counts shared commits independently of path frequency and bulk edits',t =>
     {paths:['b','c'],count:3},
     {paths:['a','b'],count:2}
   ])
+})
+
+test('includes both histories but excludes merge-only edits and merge commits from the limit',t => {
+  const {cwd,commit,git} = repo(t)
+  commit(['base'])
+  const primary = git('branch','--show-current').toString().trim()
+  git('checkout','-qb','topic-fixture')
+  commit(['topic'])
+  git('checkout','-q',primary)
+  commit(['primary'])
+  git('-c','user.name=Fixture','-c','user.email=test@example.invalid',
+      'merge','--no-commit','--no-ff','topic-fixture')
+  commit(['only-in-merge'])
+  const all = analyze(cwd)
+  assert.equal(all.commits,3)
+  assert.deepEqual(all.files.map(f=>f.path).sort(),['base','primary','topic'])
+  assert.deepEqual(all.pairs,[])
+  const limited = analyze(cwd,2)
+  assert.equal(limited.commits,2)
+  assert.ok(limited.files.every(f=>f.path!=='only-in-merge'))
 })
