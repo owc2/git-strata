@@ -1,10 +1,26 @@
 'use strict'
 const { execFileSync } = require('node:child_process')
+const { readFileSync } = require('node:fs')
+const { resolve } = require('node:path')
+
+function shallowBoundaries(directory) {
+  // Ask Git for the shared metadata path, including in linked worktrees.
+  const file = execFileSync('git', ['-C',directory,'rev-parse','--git-path','shallow'],
+    {encoding:'utf8',stdio:['ignore','pipe','pipe']}).replace(/\r?\n$/, '')
+  try {
+    const ids = readFileSync(resolve(directory,file),'utf8')
+    return new Set(ids.split(/\s+/).filter(Boolean))
+  } catch (error) {
+    if (error.code === 'ENOENT') return new Set()
+    throw error
+  }
+}
 
 function analyze(directory, limit = 200) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 2000)
     throw Error('Commit count must be an integer between 1 and 2000')
 
+  const boundaries = shallowBoundaries(directory)
   // NUL cannot occur in Git paths. Empty fields separate commit records.
   const log = execFileSync('git', [
     '-C', directory, 'log', '--root', '--no-merges', '--no-renames', '--no-color',
@@ -13,10 +29,13 @@ function analyze(directory, limit = 200) {
   ], {encoding:'utf8', maxBuffer:64 * 1024 * 1024, stdio:['ignore','pipe','pipe']})
 
   const hits = new Map(), histories = new Map()
-  let commits = 0, skipped = 0
+  let commits = 0, skipped = 0, shallowExcluded = 0
   for (const block of log.split('\0\0')) {
     const parts = block.replace(/^\0/, '').split('\0')
-    if (!parts.shift()) continue
+    const id = parts.shift()
+    if (!id) continue
+    // Git presents a truncated history as a root diff of the entire tree.
+    if (boundaries.has(id)) { shallowExcluded++; continue }
     commits++
     // Git inserts one LF between the header and the first path.
     if (parts.length) parts[0] = parts[0].replace(/^\n/, '')
@@ -48,7 +67,7 @@ function analyze(directory, limit = 200) {
   }
   const rank = map => [...map].sort(([a,x],[b,y]) => y-x || a.localeCompare(b))
   return {
-    commits, skipped,
+    commits, skipped, shallow:boundaries.size > 0, shallowExcluded,
     files:rank(hits).map(([path,count]) => ({path,count})),
     pairs:rank(pairs)
       .map(([key,count]) => ({paths:JSON.parse(key),count}))
@@ -65,6 +84,11 @@ function report(data) {
     return '<li><div><code>' + escapeHtml(label) + '</code><b>' + count +
       '</b></div><i style="width:' + width + '%"></i></li>'
   }
+  const warning = data.shallow
+    ? '<p><strong>Shallow repository.</strong> History may be incomplete. ' +
+      'Boundary commits excluded from this sample: ' + data.shallowExcluded +
+      '. For full history, run <code>git fetch --unshallow</code> from a complete remote and regenerate the report.</p>'
+    : ''
   const files = data.files.slice(0,20).map(f => row(f.path,f.count)).join('')
   const pairs = data.pairs.slice(0,15).map(p => row(p.paths.join('  ↔  '),p.count)).join('')
   return '<!doctype html><html lang="en"><meta charset="utf-8">' +
@@ -75,7 +99,7 @@ function report(data) {
     'div{display:flex;justify-content:space-between;gap:20px}code{overflow-wrap:anywhere;white-space:pre-wrap}' +
     'i{display:block;height:5px;background:#63ebbf;margin-top:10px}section i{background:#ffaf66}' +
     'h2{margin-top:48px}</style><main><h1>Git Strata</h1><p>' +
-    data.commits + ' non-merge commits · ' + data.files.length + ' distinct paths</p>' +
+    data.commits + ' non-merge commits · ' + data.files.length + ' distinct paths</p>' + warning +
     '<h2>Most edited files</h2><p>Bar length shows the fraction of commits touching each file.</p><ul>' +
     (files || '<li>No changed files.</li>') + '</ul><section><h2>Files edited together</h2><p>' +
     data.skipped + ' bulk commits excluded from pair counts. Minimum two shared commits.</p><ul>' +
