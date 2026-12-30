@@ -138,3 +138,40 @@ test('a depth-one clone reports missing history instead of an initial import',t 
   assert.deepEqual(data.files,[])
   assert.match(report(data),/git fetch --unshallow/)
 })
+
+test('rename detection avoids a false repeated pair and preserves the default',t => {
+  const {cwd,commit,git} = repo(t)
+  commit(['old','peer'])
+  git('mv','old','new')
+  commit(['peer'])
+  const id = git('rev-parse','HEAD').toString().trim()
+  commit([])
+  const plain = analyze(cwd)
+  assert.deepEqual(plain.pairs,[{paths:['old','peer'],count:2}])
+  assert.equal(plain.renames,undefined)
+  const data = analyze(cwd,200,{detectRenames:true})
+  assert.deepEqual(data.renames,[{commit:id,from:'old',to:'new',similarity:100}])
+  assert.deepEqual(data.pairs,[])
+  assert.deepEqual(Object.fromEntries(data.files.map(f=>[f.path,f.count])),{old:1,new:1,peer:2})
+  assert.equal(data.commits,3)
+  assert.deepEqual(analyze(cwd,1,{detectRenames:true}).renames,[])
+})
+
+test('CLI handles edited moves, unusual paths, and HTML escaping', {skip:process.platform==='win32'}, t => {
+  const {cwd,commit,git} = repo(t)
+  const from='a<old>', to='new\nname'
+  commit([from,from,from,from])
+  git('mv',from,to)
+  commit([to])
+  const run = (...args) => execFileSync(process.execPath,
+    [path.join(__dirname,'strata.cjs'),'--detect-renames',cwd,'1',...args],{encoding:'utf8'})
+  const data = JSON.parse(run('--json'))
+  assert.deepEqual(data.files,[{path:to,count:1}])
+  const [move] = data.renames
+  assert.equal(move.from,from)
+  assert.equal(move.to,to)
+  assert.equal(move.similarity,80)
+  const html = run()
+  assert.ok(html.includes('a&lt;old&gt;') && !html.includes(from))
+  assert.ok(html.includes('80%'))
+})
