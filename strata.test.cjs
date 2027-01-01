@@ -175,3 +175,31 @@ test('CLI handles edited moves, unusual paths, and HTML escaping', {skip:process
   assert.ok(html.includes('a&lt;old&gt;') && !html.includes(from))
   assert.ok(html.includes('80%'))
 })
+
+test('divergent renames keep separate destinations and shared ancestry',t => {
+  const {cwd,commit,git} = repo(t)
+  commit(['source','peer'])
+  const primary = git('branch','--show-current').toString().trim()
+  const move = name => {
+    git('mv','source',name)
+    commit(['peer'])
+    return git('rev-parse','HEAD').toString().trim()
+  }
+  git('checkout','-qb','alternate')
+  const alternate = move('right')
+  git('checkout','-q',primary)
+  const main = move('left')
+  // Resolve in favor of the current branch while keeping both parents.
+  git('-c','user.name=Fixture','-c','user.email=test@example.invalid',
+      'merge','-s','ours','--no-gpg-sign','-qm','resolve divergent moves','alternate')
+
+  const data = analyze(cwd,200,{detectRenames:true})
+  assert.equal(data.commits,3)
+  assert.deepEqual(data.renames.sort((a,b)=>a.to.localeCompare(b.to)),[
+    {commit:main,from:'source',to:'left',similarity:100},
+    {commit:alternate,from:'source',to:'right',similarity:100}
+  ])
+  assert.deepEqual(Object.fromEntries(data.files.map(f=>[f.path,f.count])),
+                   {source:1,left:1,right:1,peer:3})
+  assert.deepEqual(data.pairs,[])
+})
